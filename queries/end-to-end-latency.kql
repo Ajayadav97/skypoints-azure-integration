@@ -1,0 +1,7 @@
+// Function processing duration percentiles per hour (time spent handling one message).
+requests
+| where timestamp > ago(24h)
+| where name == "ProcessPointsEvent" and success == true
+| summarize p50 = percentile(duration, 50), p95 = percentile(duration, 95), p99 = percentile(duration, 99), count()
+    by bin(timestamp, 1h)
+| order by timestamp desc

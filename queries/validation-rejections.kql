@@ -1,0 +1,8 @@
+// Events the Function dead-lettered for validation, with the reason, last 7 days.
+// Relies on the structured log "SkyPoints event {EventId} rejected: {Errors}".
+traces
+| where timestamp > ago(7d)
+| where message startswith "SkyPoints event" and message has "rejected"
+| extend EventId = tostring(customDimensions["EventId"]), Errors = tostring(customDimensions["Errors"])
+| project timestamp, EventId, Errors, operation_Id
+| order by timestamp desc

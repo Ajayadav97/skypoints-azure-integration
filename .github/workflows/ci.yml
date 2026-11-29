@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  function-app:
+    name: Build and test Function
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Test core logic
+        run: dotnet test function-app/tests/SkyPoints.Core.Tests --configuration Release --logger "trx;LogFileName=results.trx" --results-directory test-results
+
+      - name: Build Function host
+        run: dotnet build function-app/src/SkyPoints.Functions --configuration Release
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-results
+
+  bicep:
+    name: Compile Bicep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Bicep
+        run: az bicep install
+
+      - name: Build templates
+        run: |
+          az bicep build --file infra/main.bicep --stdout > /dev/null
+          az bicep build-params --file infra/main.bicepparam --stdout > /dev/null
+          az bicep lint --file infra/main.bicep
+
+  lint:
+    name: Validate JSON and scan for secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate JSON files
+        run: |
+          set -e
+          find . -name '*.json' -not -path './.git/*' -print0 | while IFS= read -r -d '' f; do
+            python3 -m json.tool "$f" > /dev/null || { echo "Invalid JSON: $f"; exit 1; }
+          done
+          echo "All JSON files are valid."
+
+      - name: Check for committed secrets
+        run: |
+          set -e
+          patterns='sig=[A-Za-z0-9%_-]{20,}|SharedAccessKey=[A-Za-z0-9+/=]{20,}|AccountKey=[A-Za-z0-9+/=]{40,}|Ocp-Apim-Subscription-Key: *[0-9a-f]{32}'
+          if git grep -nE "$patterns" -- . ':!.github/workflows/ci.yml'; then
+            echo "Possible secret found. Remove it and rotate the credential."
+            exit 1
+          fi
+          echo "No secret patterns found."

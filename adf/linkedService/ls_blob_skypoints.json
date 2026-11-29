@@ -1,0 +1,11 @@
+{
+  "name": "ls_blob_skypoints",
+  "properties": {
+    "type": "AzureBlobStorage",
+    "description": "SkyPoints storage account (blob). Auth: Data Factory system-assigned managed identity (Storage Blob Data Contributor).",
+    "typeProperties": {
+      "serviceEndpoint": "https://REPLACE-WITH-STORAGE-ACCOUNT.blob.core.windows.net/",
+      "accountKind": "StorageV2"
+    }
+  }
+}

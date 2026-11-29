@@ -1,0 +1,10 @@
+{
+  "name": "ls_table_skypoints",
+  "properties": {
+    "type": "AzureTableStorage",
+    "description": "SkyPoints transaction table. Auth: Data Factory system-assigned managed identity (Storage Table Data Contributor).",
+    "typeProperties": {
+      "serviceEndpoint": "https://REPLACE-WITH-STORAGE-ACCOUNT.table.core.windows.net/"
+    }
+  }
+}
