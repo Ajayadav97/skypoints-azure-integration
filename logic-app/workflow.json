@@ -1,0 +1,126 @@
+{
+  "definition": {
+    "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+      "serviceBusNamespace": {
+        "type": "String",
+        "metadata": { "description": "Service Bus namespace name (without .servicebus.windows.net)." }
+      },
+      "queueName": {
+        "type": "String",
+        "defaultValue": "aj-points-events"
+      }
+    },
+    "triggers": {
+      "When_a_points_event_is_received": {
+        "type": "Request",
+        "kind": "Http",
+        "inputs": {
+          "method": "POST",
+          "schema": {
+            "type": "object",
+            "required": ["eventId", "passengerId", "points", "eventType", "eventDate"],
+            "properties": {
+              "eventId": { "type": "string" },
+              "passengerId": { "type": "string" },
+              "airline": { "type": "string" },
+              "flightNumber": { "type": "string" },
+              "origin": { "type": "string" },
+              "destination": { "type": "string" },
+              "points": { "type": "integer" },
+              "eventType": { "type": "string" },
+              "eventDate": { "type": "string" }
+            }
+          }
+        },
+        "operationOptions": "EnableSchemaValidation"
+      }
+    },
+    "actions": {
+      "Check_points_and_event_id": {
+        "type": "If",
+        "expression": {
+          "and": [
+            { "greater": ["@triggerBody()?['points']", 0] },
+            { "not": { "equals": ["@trim(coalesce(triggerBody()?['eventId'], ''))", ""] } },
+            { "not": { "equals": ["@trim(coalesce(triggerBody()?['passengerId'], ''))", ""] } }
+          ]
+        },
+        "actions": {
+          "Send_to_Service_Bus_queue": {
+            "type": "Http",
+            "description": "Service Bus REST send using the Logic App's system-assigned managed identity (role: Azure Service Bus Data Sender). MessageId = eventId so queue duplicate detection can drop repeats.",
+            "inputs": {
+              "method": "POST",
+              "uri": "@{concat('https://', parameters('serviceBusNamespace'), '.servicebus.windows.net/', parameters('queueName'), '/messages')}",
+              "headers": {
+                "Content-Type": "application/json",
+                "BrokerProperties": "@{setProperty(json('{}'), 'MessageId', triggerBody()?['eventId'])}"
+              },
+              "body": "@triggerBody()",
+              "authentication": {
+                "type": "ManagedServiceIdentity",
+                "audience": "https://servicebus.azure.net"
+              },
+              "retryPolicy": {
+                "type": "exponential",
+                "count": 4,
+                "interval": "PT5S"
+              }
+            }
+          },
+          "Accepted_202": {
+            "type": "Response",
+            "kind": "Http",
+            "runAfter": { "Send_to_Service_Bus_queue": ["Succeeded"] },
+            "inputs": {
+              "statusCode": 202,
+              "headers": { "Content-Type": "application/json" },
+              "body": {
+                "status": "Accepted",
+                "eventId": "@triggerBody()?['eventId']",
+                "trackingId": "@{workflow().run.name}"
+              }
+            }
+          },
+          "Queue_unavailable_503": {
+            "type": "Response",
+            "kind": "Http",
+            "runAfter": { "Send_to_Service_Bus_queue": ["Failed", "TimedOut"] },
+            "inputs": {
+              "statusCode": 503,
+              "headers": { "Content-Type": "application/json", "Retry-After": "30" },
+              "body": {
+                "status": "Error",
+                "message": "The event could not be queued. Retry later.",
+                "eventId": "@triggerBody()?['eventId']",
+                "trackingId": "@{workflow().run.name}"
+              }
+            }
+          }
+        },
+        "else": {
+          "actions": {
+            "Bad_request_400": {
+              "type": "Response",
+              "kind": "Http",
+              "inputs": {
+                "statusCode": 400,
+                "headers": { "Content-Type": "application/json" },
+                "body": {
+                  "status": "Rejected",
+                  "message": "points must be greater than zero, and eventId and passengerId are required.",
+                  "eventId": "@triggerBody()?['eventId']",
+                  "trackingId": "@{workflow().run.name}"
+                }
+              }
+            }
+          }
+        },
+        "runAfter": {}
+      }
+    },
+    "outputs": {}
+  }
+}

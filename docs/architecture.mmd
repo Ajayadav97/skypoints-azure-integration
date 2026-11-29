@@ -1,15 +1,16 @@
 flowchart TD
-    A[Postman / API client] --> B[API Management - planned]
-    B --> C[Logic App HTTP trigger]
-    C --> D{Validate payload and points}
-    D -->|Valid| E[Service Bus queue: aj-points-events]
-    D -->|Invalid| F[HTTP 400 response]
-    E --> G[Azure Function - planned]
-    G --> H[Business rules and idempotency - planned]
-    H --> I[Azure SQL or Table Storage - planned]
-    J[Blob Storage CSV - planned] --> K[Azure Data Factory - planned]
-    K --> I
-    L[Key Vault / Managed Identity - planned] -. secure access .-> C
-    L -. secure access .-> G
-    M[Application Insights / Log Analytics - planned] -. telemetry .-> C
+    A[Postman / API client] -->|subscription key| B[API Management<br/>rate limit + schema validation]
+    B --> C[Logic App<br/>HTTP trigger + light validation]
+    A -. direct, when APIM is not deployed .-> C
+    C -->|invalid| F[HTTP 400]
+    C -->|valid: Managed Identity<br/>MessageId = eventId| E[(Service Bus queue<br/>aj-points-events<br/>duplicate detection)]
+    E --> G[Azure Function .NET 8<br/>business rules]
+    G -->|new eventId| I[(Table Storage<br/>PointsTransactions)]
+    G -->|duplicate| X[complete, no write]
+    G -->|fails rules| DLQ[(Dead-letter queue)]
+    DLQ --> AL[Metric alert]
+    J[Blob CSV daily file] --> K[Data Factory<br/>data flow validate + copy]
+    K -->|merge on eventId| I
+    KV[Key Vault] -. KV reference .-> G
+    M[App Insights + Log Analytics<br/>KQL queries] -. telemetry .-> C
     M -. telemetry .-> G

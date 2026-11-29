@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8b8fca70-65e1-4bd6-9c53-7f8a7b6d1001",
     "name": "AJ Airlines - SkyPoints API",
-    "description": "Requests for the SkyPoints Logic App HTTP trigger. Set logicAppTriggerUrl before sending. Do not commit a real signed callback URL.",
+    "description": "Requests for the SkyPoints Logic App HTTP trigger (or APIM gateway). Set logicAppTriggerUrl locally before sending. Do not commit a real signed callback URL.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -34,7 +34,18 @@
         },
         "url": "{{logicAppTriggerUrl}}"
       },
-      "response": []
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 202', () => pm.response.to.have.status(202));"
+            ]
+          }
+        }
+      ]
     },
     {
       "name": "Invalid points event - expected validation failure",
@@ -57,7 +68,52 @@
         },
         "url": "{{logicAppTriggerUrl}}"
       },
-      "response": []
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 400', () => pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Duplicate of valid event - expected 202, stored once",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"eventId\": \"AJ-EVT-10001\",\n  \"passengerId\": \"AJ-PAX-1001\",\n  \"airline\": \"AJ Airlines\",\n  \"flightNumber\": \"AJ302\",\n  \"origin\": \"DEL\",\n  \"destination\": \"LHR\",\n  \"points\": 1500,\n  \"eventType\": \"POINTS_CREDIT\",\n  \"eventDate\": \"2026-11-11T10:30:00Z\"\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "url": "{{logicAppTriggerUrl}}"
+      },
+      "response": [],
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('status is 202', () => pm.response.to.have.status(202));"
+            ]
+          }
+        }
+      ]
     }
   ]
 }

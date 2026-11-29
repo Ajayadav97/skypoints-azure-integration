@@ -1,0 +1,7 @@
+// Duplicate deliveries detected by the idempotency check (completed without re-storing).
+traces
+| where timestamp > ago(7d)
+| where message has "already processed; completing duplicate"
+| extend EventId = tostring(customDimensions["EventId"])
+| summarize duplicates = count(), lastSeen = max(timestamp) by EventId
+| order by duplicates desc

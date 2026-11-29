@@ -1,101 +1,103 @@
 # SkyPoints – AJ Airlines Azure Integration Pipeline
 
-**A hands-on Azure integration learning project by Ajay K Yadav**
+[![CI](https://github.com/Ajayadav97/skypoints-azure-integration/actions/workflows/ci.yml/badge.svg)](https://github.com/Ajayadav97/skypoints-azure-integration/actions/workflows/ci.yml)
 
-SkyPoints is a personal learning project based on a fictional airline loyalty platform, **AJ Airlines**. The goal is to build and document an event-driven integration pipeline using Azure integration services.
+**A hands-on Azure integration project by Ajay K Yadav**
 
-> **Project status (11 November 2026): In progress.** The Logic App HTTP-triggered workflow, JSON validation, points condition, and HTTP responses have been configured and tested. A Service Bus namespace and queue have been created. The Logic App-to-Service Bus message delivery is **not yet verified**. APIM deployment was blocked by the training sandbox's Azure Policy restrictions. No production system or real passenger data is involved.
+SkyPoints is an event-driven integration pipeline for **AJ Airlines**, a fictional airline loyalty programme. Loyalty-points events arrive over HTTP and are validated, queued on Service Bus, processed exactly once by an Azure Function, and stored. A daily batch path in Data Factory loads the same store. All of it is defined as code: Bicep, a Logic App definition, C#, an APIM policy, ADF JSON and KQL.
 
-## Objectives
+> **Project status (30 November 2026): code complete, not yet deployed end to end.**
+> Every component has a working definition in this repo. GitHub Actions builds the C# Function, runs its unit tests and compiles the Bicep on every push.
+> Verified in a live Azure sandbox so far: the Logic App HTTP trigger, validation and 202/400 responses.
+> Not yet verified live: Logic App → Service Bus delivery, the Function, APIM, ADF and alerts. See [docs/project-status.md](docs/project-status.md).
+> No production system or real passenger data is involved.
 
-- Accept loyalty-points events over HTTP.
-- Validate incoming JSON and apply basic business rules.
-- Publish accepted events to Azure Service Bus.
-- Process messages asynchronously with Azure Functions.
-- Store transactions and prevent duplicate processing.
-- Secure service-to-service access with managed identity and Key Vault.
-- Monitor the solution using Application Insights, Azure Monitor, and KQL.
-- Add a batch ingestion path with Azure Data Factory.
-- Eventually define infrastructure with Bicep and add CI/CD.
-
-## Target architecture
+## Architecture
 
 ```mermaid
 flowchart TD
-    A[Postman / API client] --> B[API Management - planned]
-    B --> C[Azure Logic App - HTTP trigger]
-    C --> D{Payload and points validation}
-    D -->|Valid| E[Service Bus queue: aj-points-events]
-    D -->|Invalid| F[HTTP 400 response]
-    E --> G[Azure Function - planned]
-    G --> H[Business rules and idempotency - planned]
-    H --> I[Azure SQL or Table Storage - planned]
-    J[Blob Storage CSV - planned] --> K[Azure Data Factory - planned]
-    K --> I
-    L[Key Vault and Managed Identity - planned] -. secure access .-> C
-    L -. secure access .-> G
-    M[Application Insights / Log Analytics - planned] -. monitoring .-> C
-    M -. monitoring .-> G
+    A[Postman / API client] -->|subscription key| B[API Management<br/>rate limit + schema validation]
+    B --> C[Logic App<br/>HTTP trigger + light validation]
+    A -. direct, when APIM is not deployed .-> C
+    C -->|invalid| F[HTTP 400]
+    C -->|valid: Managed Identity<br/>MessageId = eventId| E[(Service Bus queue<br/>aj-points-events<br/>duplicate detection)]
+    E --> G[Azure Function .NET 8<br/>business rules]
+    G -->|new eventId| I[(Table Storage<br/>PointsTransactions)]
+    G -->|duplicate| X[complete, no write]
+    G -->|fails rules| DLQ[(Dead-letter queue)]
+    DLQ --> AL[Metric alert]
+    J[Blob CSV daily file] --> K[Data Factory<br/>data flow validate + copy]
+    K -->|merge on eventId| I
+    KV[Key Vault] -. KV reference .-> G
+    M[App Insights + Log Analytics<br/>KQL queries] -. telemetry .-> C
+    M -. telemetry .-> G
 ```
 
-The diagram represents the **target design**, not a claim that every component is already deployed.
+## What's in each part
 
-## Technology scope
+| Component | What it does | Where | State |
+|---|---|---|---|
+| **Logic App** | HTTP intake, schema validation, sends to Service Bus with managed identity, 202/400/503 | [`logic-app/`](logic-app/) | Intake + validation tested in sandbox; MI send not yet deployed |
+| **Service Bus** | Standard queue, duplicate detection, max delivery count 5, DLQ; SAS disabled | [`infra/main.bicep`](infra/main.bicep) | Defined in Bicep |
+| **Azure Function (C#)** | Queue-triggered, validates, idempotent write, dead-letters poison messages | [`function-app/`](function-app/) | Built and unit-tested in CI |
+| **Table Storage** | Transaction store keyed by `eventId` | [`infra/main.bicep`](infra/main.bicep) | Defined in Bicep |
+| **Key Vault + Managed Identity** | No keys in config; least-privilege RBAC per identity | [`infra/main.bicep`](infra/main.bicep) | Defined in Bicep |
+| **API Management** | OpenAPI contract, rate limiting, `validate-content`, hides Logic App signature | [`apim/`](apim/), [`infra/modules/apim.bicep`](infra/modules/apim.bicep) | Optional (`deployApim`); sandbox blocked it |
+| **Data Factory** | Daily CSV → validate → curated/rejected → Table (idempotent merge) | [`adf/`](adf/) | JSON definitions written |
+| **Monitoring** | App Insights, diagnostics → Log Analytics, DLQ alert, 6 KQL queries | [`queries/`](queries/), [`infra/main.bicep`](infra/main.bicep) | Defined |
+| **CI** | .NET build + tests, Bicep build/lint, JSON validation, secret scan | [`.github/workflows/ci.yml`](.github/workflows/ci.yml) | Running |
 
-| Technology | Planned use | Current state |
-|---|---|---|
-| Azure Logic Apps | HTTP intake, validation, orchestration | Initial workflow configured and tested |
-| Azure API Management | API gateway, policies, throttling | Not deployed; sandbox policy blocked deployment |
-| Azure Service Bus | Reliable queue-based decoupling | Namespace and queue created; message delivery verification pending |
-| Azure Functions (C#) | Queue-triggered processing | Not started |
-| Azure SQL / Table Storage | Transaction persistence | Not started |
-| Key Vault | Secret storage | Not started |
-| Managed Identity | Passwordless service authentication | Not started |
-| Application Insights / Log Analytics | Telemetry and KQL | Not started |
-| Azure Data Factory | Scheduled CSV batch ingestion | Not started |
-| Bicep / CI/CD | Repeatable infrastructure and deployment | Optional / not started |
+## Reliability and security decisions
+
+- **Exactly-once effect on top of at-least-once delivery.** The Logic App sets `MessageId = eventId`, so Service Bus duplicate detection drops repeats inside a 1-hour window. The Function also inserts with `PartitionKey = eventId`, so a later redelivery hits HTTP 409 and is completed without writing twice.
+- **Poison vs transient.** A message that can never succeed (bad JSON, failed rule) is **dead-lettered at once** with a reason. A transient failure (storage outage) **throws**, so Service Bus retries it and dead-letters it after 5 attempts. The DLQ alert fires either way.
+- **No shared keys.** Service Bus has `disableLocalAuth: true`. The Logic App and Function use system-assigned managed identities with queue-scoped **Sender** / **Receiver** roles. The one unavoidable connection string, for Function host storage, sits in Key Vault.
+- **Defence in depth on validation.** APIM checks against the OpenAPI schema, the Logic App trigger checks its schema, and the Function applies the authoritative business rules.
 
 ## Repository structure
 
 ```text
 skypoints-azure-integration/
-├── README.md
-├── .gitignore
-├── LICENSE
-├── SECURITY.md
-├── apim/
-│   └── README.md
-├── adf/
-│   └── README.md
+├── .github/workflows/ci.yml       # build, test, bicep, lint, secret scan
+├── adf/                           # linked services, datasets, data flow, pipeline, trigger
+├── apim/                          # openapi.yaml, policy.xml
+├── docs/                          # architecture.mmd, project-status.md
 ├── function-app/
-│   └── README.md
-├── infra/
-│   └── README.md
-├── logic-app/
-│   └── README.md
-├── postman/
-│   ├── AJ-Airlines-SkyPoints.postman_collection.json
-│   └── environments/
-│       └── local-sandbox.postman_environment.json
-├── queries/
-│   └── README.md
-├── sample-data/
-│   ├── valid-points-event.json
-│   └── invalid-points-event.json
-├── scripts/
-│   └── README.md
-└── docs/
-    ├── architecture.mmd
-    └── project-status.md
+│   ├── src/SkyPoints.Core/        # model, validator, processor (no Azure deps)
+│   ├── src/SkyPoints.Functions/   # Service Bus trigger, Table Storage store, DI
+│   └── tests/SkyPoints.Core.Tests/
+├── infra/                         # main.bicep, main.bicepparam, modules/apim.bicep
+├── logic-app/workflow.json
+├── postman/                       # collection (trigger URL is a placeholder)
+├── queries/                       # *.kql
+├── sample-data/                   # valid/invalid JSON events, daily CSV batch
+└── scripts/                       # deploy.sh, send-test-events.sh, Send-TestEvents.ps1
 ```
 
-Folders that are not implemented yet contain a README explaining their intended purpose. Add exported Azure workflow/configuration files as they are built, after removing secrets and tenant-specific identifiers.
+## Quick start
+
+```bash
+# 1. Unit tests (no Azure needed)
+dotnet test function-app/tests/SkyPoints.Core.Tests
+
+# 2. Deploy everything to your own subscription
+az login
+scripts/deploy.sh rg-skypoints centralindia
+
+# 3. Send the sample events (the trigger URL is fetched at runtime, never saved)
+scripts/send-test-events.sh rg-skypoints <logicAppName from deploy output>
+```
+
+Then check:
+
+1. **Logic App → Run history:** the valid event is 202, the invalid one is 400.
+2. **Service Bus Explorer** on `aj-points-events`: the message is consumed and the DLQ is empty.
+3. **Storage browser → Tables → `PointsTransactions`:** one row for `AJ-EVT-10001`, and the duplicate send did not add a second.
+4. **App Insights → Logs:** run [`queries/function-failures.kql`](queries/function-failures.kql) and [`queries/duplicates.kql`](queries/duplicates.kql).
+
+To use Postman instead, import [`postman/AJ-Airlines-SkyPoints.postman_collection.json`](postman/AJ-Airlines-SkyPoints.postman_collection.json) and set `logicAppTriggerUrl` locally. Don't save that URL back to the repo.
 
 ## Sample event
-
-See [`sample-data/valid-points-event.json`](sample-data/valid-points-event.json).
-
-Example event:
 
 ```json
 {
@@ -111,51 +113,17 @@ Example event:
 }
 ```
 
-All names and data are fictional.
-
-## Current implementation notes
-
-- The Logic App HTTP trigger and validation flow were exercised with valid and invalid points values.
-- The positive-points path returned HTTP 202 in testing.
-- The Service Bus namespace and `aj-points-events` queue were created in a temporary KodeKloud Azure sandbox.
-- A direct HTTP-to-Service-Bus REST approach was attempted after the managed connector connection was blocked by Azure Policy. Queue metrics showed zero incoming messages at the time the sandbox expired. Therefore, successful message delivery is **not claimed**.
-- APIM creation was blocked by sandbox policy restrictions.
-- Sandbox resources and credentials are temporary and may no longer exist after the session expires.
-
-## Run / test
-
-1. Import `postman/AJ-Airlines-SkyPoints.postman_collection.json` into Postman.
-2. Set the `logicAppTriggerUrl` collection variable to the HTTP POST URL generated by your Logic App.
-3. Send the **Valid points event** request. The expected response for the currently implemented positive-points path is HTTP 202.
-4. Send the **Invalid points event** request. The workflow should follow the invalid branch and return the configured client error response (currently intended as HTTP 400).
-5. Check Logic App Run history for the trigger, condition, and response action.
-6. Once Service Bus publishing is verified, check the queue with Service Bus Explorer.
-
-Do not publish a real Logic App trigger URL if it contains a SAS signature or other access token. Use placeholders in this repository.
-
 ## Security
 
-**Never commit:**
-- Azure usernames or passwords.
-- Client secrets, certificates, or private keys.
-- Service Bus primary/secondary keys or connection strings.
-- Generated SAS tokens.
-- Logic App callback URLs containing `sig=` or other credentials.
-- Subscription IDs, tenant-specific exports, or environment files containing secrets unless sanitized.
+Never commit Azure credentials, client secrets, Service Bus keys or connection strings, SAS tokens, Logic App callback URLs containing `sig=`, or unsanitized exports. CI fails if common secret patterns appear. See [`SECURITY.md`](SECURITY.md).
 
-Use placeholders in examples. Rotate any credential that has been exposed. See [`SECURITY.md`](SECURITY.md).
+## Next steps
 
-## Learning and delivery plan
-
-1. Verify Logic App → Service Bus message delivery.
-2. Build a Service Bus-triggered Azure Function in C#.
-3. Persist processed events and implement idempotency using `eventId`.
-4. Add Key Vault and managed identity.
-5. Add Application Insights, Log Analytics, KQL queries, and alerts.
-6. Build an ADF CSV ingestion pipeline.
-7. Add Bicep and CI/CD if sandbox access permits.
-8. Record a short demo and update this README with verified evidence.
+1. Deploy `infra/main.bicep` to a fresh subscription and capture evidence (run history, queue metrics, table rows) in `docs/`.
+2. Import and run the ADF pipeline with the sample CSV.
+3. Add a deploy workflow (GitHub Actions + OIDC federated credential) once a persistent subscription is available.
+4. Record a short demo.
 
 ## Disclaimer
 
-This repository documents a personal learning project using fictional AJ Airlines data. It is not affiliated with any real airline and is not a production-ready system.
+This is a personal learning project using fictional AJ Airlines data. It is not affiliated with any real airline and is not a production system.

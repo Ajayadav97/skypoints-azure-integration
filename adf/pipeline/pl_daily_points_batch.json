@@ -1,0 +1,75 @@
+{
+  "name": "pl_daily_points_batch",
+  "properties": {
+    "description": "Daily batch path: validate the CSV with a data flow, then load curated rows into the PointsTransactions table. Merge on PartitionKey=eventId/RowKey='txn' makes re-runs idempotent and matches the Function's keys.",
+    "parameters": {
+      "container": { "type": "string", "defaultValue": "points-batch" },
+      "fileName": { "type": "string", "defaultValue": "daily-points-batch.csv" }
+    },
+    "activities": [
+      {
+        "name": "Validate points CSV",
+        "type": "ExecuteDataFlow",
+        "policy": { "timeout": "0.01:00:00", "retry": 1, "retryIntervalInSeconds": 60 },
+        "typeProperties": {
+          "dataflow": {
+            "referenceName": "df_validate_points",
+            "type": "DataFlowReference",
+            "datasetParameters": {
+              "IncomingCsv": {
+                "container": "@pipeline().parameters.container",
+                "folder": "incoming",
+                "fileName": "@pipeline().parameters.fileName"
+              },
+              "CuratedSink": {
+                "container": "@pipeline().parameters.container",
+                "folder": "@concat('curated/', formatDateTime(utcNow(), 'yyyy-MM-dd'))",
+                "fileName": ""
+              },
+              "RejectedSink": {
+                "container": "@pipeline().parameters.container",
+                "folder": "@concat('rejected/', formatDateTime(utcNow(), 'yyyy-MM-dd'))",
+                "fileName": ""
+              }
+            }
+          },
+          "compute": { "coreCount": 8, "computeType": "General" },
+          "traceLevel": "Fine"
+        }
+      },
+      {
+        "name": "Load curated rows to table",
+        "type": "Copy",
+        "dependsOn": [ { "activity": "Validate points CSV", "dependencyConditions": [ "Succeeded" ] } ],
+        "policy": { "timeout": "0.00:30:00", "retry": 2, "retryIntervalInSeconds": 30 },
+        "inputs": [
+          {
+            "referenceName": "ds_points_csv",
+            "type": "DatasetReference",
+            "parameters": {
+              "container": "@pipeline().parameters.container",
+              "folder": "@concat('curated/', formatDateTime(utcNow(), 'yyyy-MM-dd'))",
+              "fileName": "curated-points.csv"
+            }
+          }
+        ],
+        "outputs": [ { "referenceName": "ds_points_table", "type": "DatasetReference" } ],
+        "typeProperties": {
+          "source": {
+            "type": "DelimitedTextSource",
+            "storeSettings": { "type": "AzureBlobStorageReadSettings" },
+            "formatSettings": { "type": "DelimitedTextReadSettings" }
+          },
+          "sink": {
+            "type": "AzureTableSink",
+            "azureTableInsertType": "merge",
+            "azureTablePartitionKeyName": "PartitionKey",
+            "azureTableRowKeyName": "RowKey",
+            "writeBatchSize": 100
+          },
+          "enableStaging": false
+        }
+      }
+    ]
+  }
+}

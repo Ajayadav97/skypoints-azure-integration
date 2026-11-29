@@ -1,0 +1,12 @@
+{
+  "name": "ds_points_table",
+  "properties": {
+    "description": "Same transaction table the Azure Function writes to.",
+    "linkedServiceName": { "referenceName": "ls_table_skypoints", "type": "LinkedServiceReference" },
+    "type": "AzureTable",
+    "typeProperties": {
+      "tableName": "PointsTransactions"
+    },
+    "schema": []
+  }
+}

@@ -1,0 +1,9 @@
+// Failed executions of the ProcessPointsEvent function, last 24 hours, in 15-minute bins.
+// Run in: Application Insights > Logs (workspace-based: table AppRequests also works).
+requests
+| where timestamp > ago(24h)
+| where cloud_RoleName has "func"
+| where name == "ProcessPointsEvent"
+| summarize total = count(), failed = countif(success == false) by bin(timestamp, 15m)
+| extend failureRatePct = round(100.0 * failed / total, 2)
+| order by timestamp desc

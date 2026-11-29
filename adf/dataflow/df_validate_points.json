@@ -1,0 +1,99 @@
+{
+  "name": "df_validate_points",
+  "properties": {
+    "description": "Applies the same business rules as PointsEventValidator: required ids, points 1..100000, supported eventType. Valid rows get SignedPoints/PartitionKey/RowKey and go to 'curated'; invalid rows go to 'rejected' with a reason.",
+    "type": "MappingDataFlow",
+    "typeProperties": {
+      "sources": [
+        {
+          "dataset": { "referenceName": "ds_points_csv", "type": "DatasetReference" },
+          "name": "IncomingCsv"
+        }
+      ],
+      "sinks": [
+        {
+          "dataset": { "referenceName": "ds_points_csv", "type": "DatasetReference" },
+          "name": "CuratedSink"
+        },
+        {
+          "dataset": { "referenceName": "ds_points_csv", "type": "DatasetReference" },
+          "name": "RejectedSink"
+        }
+      ],
+      "transformations": [
+        { "name": "Typed" },
+        { "name": "SplitValid" },
+        { "name": "Enrich" },
+        { "name": "WithReason" }
+      ],
+      "scriptLines": [
+        "source(output(",
+        "          eventId as string,",
+        "          passengerId as string,",
+        "          airline as string,",
+        "          flightNumber as string,",
+        "          origin as string,",
+        "          destination as string,",
+        "          points as string,",
+        "          eventType as string,",
+        "          eventDate as string",
+        "     ),",
+        "     allowSchemaDrift: false,",
+        "     validateSchema: false,",
+        "     ignoreNoFilesFound: true) ~> IncomingCsv",
+        "IncomingCsv derive(eventId = trim(eventId),",
+        "          passengerId = trim(passengerId),",
+        "          pointsInt = toInteger(points),",
+        "          eventTs = toTimestamp(eventDate, 'yyyy-MM-dd\\'T\\'HH:mm:ss\\'Z\\'')) ~> Typed",
+        "Typed split(!isNull(eventId) && length(eventId) > 0",
+        "     && !isNull(passengerId) && length(passengerId) > 0",
+        "     && !isNull(pointsInt) && pointsInt > 0 && pointsInt <= 100000",
+        "     && in(['POINTS_CREDIT','POINTS_DEBIT'], eventType)",
+        "     && !isNull(eventTs),",
+        "     disjoint: false) ~> SplitValid@(Valid, Invalid)",
+        "SplitValid@Valid derive(PartitionKey = eventId,",
+        "          RowKey = 'txn',",
+        "          Points = pointsInt,",
+        "          SignedPoints = iif(eventType == 'POINTS_DEBIT', -pointsInt, pointsInt),",
+        "          ProcessedAt = currentUTC(),",
+        "          Source = 'adf-batch') ~> Enrich",
+        "SplitValid@Invalid derive(rejectReason = case(",
+        "          isNull(eventId) || length(eventId) == 0, 'eventId is required',",
+        "          isNull(passengerId) || length(passengerId) == 0, 'passengerId is required',",
+        "          isNull(pointsInt) || pointsInt <= 0 || pointsInt > 100000, 'points out of range',",
+        "          !in(['POINTS_CREDIT','POINTS_DEBIT'], eventType), 'eventType not supported',",
+        "          'eventDate invalid')) ~> WithReason",
+        "Enrich sink(allowSchemaDrift: true,",
+        "     validateSchema: false,",
+        "     partitionFileNames:['curated-points.csv'],",
+        "     mapColumn(",
+        "          PartitionKey,",
+        "          RowKey,",
+        "          PassengerId = passengerId,",
+        "          EventType = eventType,",
+        "          Points,",
+        "          SignedPoints,",
+        "          FlightNumber = flightNumber,",
+        "          Origin = origin,",
+        "          Destination = destination,",
+        "          EventDate = eventDate,",
+        "          ProcessedAt,",
+        "          Source",
+        "     ),",
+        "     partitionBy('hash', 1)) ~> CuratedSink",
+        "WithReason sink(allowSchemaDrift: true,",
+        "     validateSchema: false,",
+        "     partitionFileNames:['rejected-points.csv'],",
+        "     mapColumn(",
+        "          eventId,",
+        "          passengerId,",
+        "          points,",
+        "          eventType,",
+        "          eventDate,",
+        "          rejectReason",
+        "     ),",
+        "     partitionBy('hash', 1)) ~> RejectedSink"
+      ]
+    }
+  }
+}

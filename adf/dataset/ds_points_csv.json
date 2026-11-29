@@ -1,0 +1,26 @@
+{
+  "name": "ds_points_csv",
+  "properties": {
+    "description": "Delimited-text points files. container/folder are parameters so the same dataset serves incoming, curated and rejected.",
+    "linkedServiceName": { "referenceName": "ls_blob_skypoints", "type": "LinkedServiceReference" },
+    "parameters": {
+      "container": { "type": "string", "defaultValue": "points-batch" },
+      "folder": { "type": "string", "defaultValue": "incoming" },
+      "fileName": { "type": "string", "defaultValue": "" }
+    },
+    "type": "DelimitedText",
+    "typeProperties": {
+      "location": {
+        "type": "AzureBlobStorageLocation",
+        "container": { "value": "@dataset().container", "type": "Expression" },
+        "folderPath": { "value": "@dataset().folder", "type": "Expression" },
+        "fileName": { "value": "@dataset().fileName", "type": "Expression" }
+      },
+      "columnDelimiter": ",",
+      "escapeChar": "\\",
+      "quoteChar": "\"",
+      "firstRowAsHeader": true
+    },
+    "schema": []
+  }
+}

@@ -1,0 +1,8 @@
+// Logic App run outcomes from diagnostic logs (Log Analytics workspace).
+// Requires the 'to-log-analytics' diagnostic setting created by infra/main.bicep.
+AzureDiagnostics
+| where TimeGenerated > ago(24h)
+| where ResourceProvider == "MICROSOFT.LOGIC" and Category == "WorkflowRuntime"
+| where OperationName has "workflowRunCompleted"
+| summarize runs = count() by status_s, bin(TimeGenerated, 1h)
+| order by TimeGenerated desc

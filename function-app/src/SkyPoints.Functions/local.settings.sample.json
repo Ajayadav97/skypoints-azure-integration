@@ -1,0 +1,13 @@
+{
+  "IsEncrypted": false,
+  "Values": {
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "dotnet-isolated",
+
+    "ServiceBusQueueName": "aj-points-events",
+    "ServiceBusConnection__fullyQualifiedNamespace": "REPLACE-WITH-NAMESPACE.servicebus.windows.net",
+
+    "TransactionStore__ConnectionString": "UseDevelopmentStorage=true",
+    "TransactionStore__TableName": "PointsTransactions"
+  }
+}
