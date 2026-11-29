@@ -90,6 +90,7 @@ resource appInsights 'Microsoft.Insights/components@2020-02-02' = {
 // ---------------------------------------------------------------------------
 
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  #disable-next-line BCP334 // prefix has @minLength(3) and the suffix is always 13 chars
   name: names.storage
   location: location
   tags: tags
@@ -151,7 +152,7 @@ resource storageConnectionSecret 'Microsoft.KeyVault/vaults/secrets@2023-07-01' 
 // Service Bus: Standard tier for duplicate detection; SAS keys disabled (Entra ID only)
 // ---------------------------------------------------------------------------
 
-resource serviceBus 'Microsoft.ServiceBus/namespaces@2021-11-01' = {
+resource serviceBus 'Microsoft.ServiceBus/namespaces@2022-10-01-preview' = {
   name: names.serviceBus
   location: location
   tags: tags
@@ -162,7 +163,7 @@ resource serviceBus 'Microsoft.ServiceBus/namespaces@2021-11-01' = {
   }
 }
 
-resource queue 'Microsoft.ServiceBus/namespaces/queues@2021-11-01' = {
+resource queue 'Microsoft.ServiceBus/namespaces/queues@2022-10-01-preview' = {
   parent: serviceBus
   name: queueName
   properties: {
@@ -398,4 +399,4 @@ output storageAccountName string = storage.name
 output keyVaultName string = keyVault.name
 output appInsightsName string = appInsights.name
 output logAnalyticsWorkspaceName string = logAnalytics.name
-output apimGatewayUrl string = deployApim ? apim.outputs.gatewayUrl : ''
+output apimGatewayUrl string = deployApim ? apim!.outputs.gatewayUrl : ''
